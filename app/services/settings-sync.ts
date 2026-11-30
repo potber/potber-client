@@ -303,19 +303,25 @@ export default class SettingsSyncService extends Service {
   }
 
   async syncNow(values = this.pendingValues): Promise<void> {
-    if (!values || this.state !== 'enabled' || !this.key) return;
-    if (this.uploadTimer) {
-      window.clearTimeout(this.uploadTimer);
-      this.uploadTimer = undefined;
-    }
+    const key = this.key;
+    if (!values || this.state !== 'enabled' || !key) return;
+    this.cancelScheduledUpload();
     this.pendingValues = undefined;
     this.lastError = null;
 
     try {
-      await this.uploadWithConflictRetry(values, this.key);
+      await this.uploadWithConflictRetry(values, key);
     } catch (error) {
+      if (this.key !== key) return;
       this.lastError = errorMessage(error);
-      this.pendingValues = values;
+      this.pendingValues ??= values;
+    }
+  }
+
+  private cancelScheduledUpload() {
+    if (this.uploadTimer) {
+      window.clearTimeout(this.uploadTimer);
+      this.uploadTimer = undefined;
     }
   }
 
@@ -332,7 +338,10 @@ export default class SettingsSyncService extends Service {
   }
 
   async forgetThisDevice() {
+    this.cancelScheduledUpload();
     await this.clearLocalSyncState();
+    this.cancelScheduledUpload();
+    this.pendingValues = undefined;
     this.key = undefined;
     this.state = this.remote ? 'locked' : 'disabled';
   }
