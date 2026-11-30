@@ -1,3 +1,4 @@
+import { waitUntil } from '@ember/test-helpers';
 import type LocalStorageService from 'potber-client/services/local-storage';
 import SettingsSyncService, {
   SettingsSyncRequestError,
@@ -48,6 +49,7 @@ class SettingsSyncStub extends SettingsSyncService {
   conflictsRemaining = 0;
   fetchError?: Error;
   writeError?: Error;
+  writeBarrier?: Promise<void>;
   writeAttempts = 0;
   writes: Array<{
     version: number;
@@ -68,6 +70,7 @@ class SettingsSyncStub extends SettingsSyncService {
     expectedRevision?: number;
   }) {
     this.writeAttempts += 1;
+    await this.writeBarrier;
     if (this.writeError) throw this.writeError;
     if (this.conflictsRemaining > 0) {
       this.conflictsRemaining -= 1;
@@ -1088,6 +1091,91 @@ module('Unit | Service | SettingsSync', function (hooks) {
     assert.strictEqual(service.lastError, null);
     assert.strictEqual(service.writes[1]?.expectedRevision, 1);
     assert.deepEqual(await service.initialize(settings, authentication), local);
+  });
+
+  test('retains newer settings when an in-flight upload fails', async function (assert) {
+    const service = this.owner.lookup(
+      'service:settings-sync',
+    ) as SettingsSyncStub;
+    const authentication = { userId: '123', accessToken: 'token' };
+    await service.initialize(settings, authentication);
+    await service.enable(settings);
+
+    const firstEdit = { ...settings, theme: Theme.default };
+    service.settingChanged('theme', firstEdit);
+    let releaseWrite!: () => void;
+    service.writeBarrier = new Promise<void>((resolve) => {
+      releaseWrite = resolve;
+    });
+    service.writeError = new SettingsSyncRequestError(503, 'Unavailable');
+    const upload = service.syncNow();
+    try {
+      await waitUntil(() => service.writeAttempts === 2);
+      const latest = { ...firstEdit, debug: false };
+      service.settingChanged('debug', latest);
+      releaseWrite();
+      await upload;
+
+      service.writeError = undefined;
+      await service.syncNow();
+      assert.strictEqual(service.remoteValue?.revision, 2);
+      assert.deepEqual(
+        await service.initialize(settings, authentication),
+        latest,
+      );
+    } finally {
+      releaseWrite();
+      await upload;
+    }
+  });
+
+  test('forgetting the device discards a queued upload even after unlocking again', async function (assert) {
+    const service = this.owner.lookup(
+      'service:settings-sync',
+    ) as SettingsSyncStub;
+    await service.initialize(settings, { userId: '123', accessToken: 'token' });
+    const recoveryKey = await service.enable(settings);
+
+    service.settingChanged('debug', { ...settings, debug: false });
+    await service.forgetThisDevice();
+    const recovered = await service.unlock(recoveryKey, settings, 'remote');
+    await service.syncNow();
+
+    assert.deepEqual(recovered, settings);
+    assert.strictEqual(service.writeAttempts, 1);
+    assert.strictEqual(service.remoteValue?.revision, 1);
+  });
+
+  test('does not requeue a rejected in-flight upload after forgetting its key', async function (assert) {
+    const service = this.owner.lookup(
+      'service:settings-sync',
+    ) as SettingsSyncStub;
+    await service.initialize(settings, { userId: '123', accessToken: 'token' });
+    const recoveryKey = await service.enable(settings);
+
+    service.settingChanged('debug', { ...settings, debug: false });
+    let releaseWrite!: () => void;
+    service.writeBarrier = new Promise<void>((resolve) => {
+      releaseWrite = resolve;
+    });
+    service.writeError = new SettingsSyncRequestError(503, 'Unavailable');
+    const upload = service.syncNow();
+    try {
+      await waitUntil(() => service.writeAttempts === 2);
+      await service.forgetThisDevice();
+      releaseWrite();
+      await upload;
+
+      assert.strictEqual(service.lastError, null);
+      service.writeError = undefined;
+      await service.unlock(recoveryKey, settings, 'remote');
+      await service.syncNow();
+      assert.strictEqual(service.writeAttempts, 2);
+      assert.strictEqual(service.remoteValue?.revision, 1);
+    } finally {
+      releaseWrite();
+      await upload;
+    }
   });
 
   test('keeps the pending edit when the conflict retry also fails', async function (assert) {
