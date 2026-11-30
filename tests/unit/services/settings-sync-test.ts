@@ -46,7 +46,8 @@ class SettingsSyncStub extends SettingsSyncService {
   remoteValue: RemoteUserConfiguration | null = null;
   persistedKey?: CryptoKey;
   conflictsRemaining = 0;
-  writeError?: Error | string;
+  fetchError?: Error;
+  writeError?: Error;
   writeAttempts = 0;
   writes: Array<{
     version: number;
@@ -56,6 +57,7 @@ class SettingsSyncStub extends SettingsSyncService {
   }> = [];
 
   protected override async fetchRemote() {
+    if (this.fetchError) throw this.fetchError;
     return this.remoteValue;
   }
 
@@ -202,6 +204,23 @@ module('Unit | Service | SettingsSync', function (hooks) {
     await service.syncNow();
     assert.strictEqual(service.writeAttempts, 1);
     assert.strictEqual(service.remoteValue, null);
+  });
+
+  test('records a local edit after startup fetch fails before metadata exists', async function (assert) {
+    const service = this.owner.lookup(
+      'service:settings-sync',
+    ) as SettingsSyncStub;
+    service.fetchError = new SettingsSyncRequestError(503, 'Unavailable');
+
+    await service.initialize(settings, { userId: '123', accessToken: 'token' });
+    assert.strictEqual(service.state, 'unavailable');
+    assert.strictEqual(readSyncMetadata('123'), undefined);
+
+    service.settingChanged('debug', { ...settings, debug: false });
+    await service.syncNow();
+
+    assert.ok(readSyncMetadata('123')?.fields['settings.debug']);
+    assert.strictEqual(service.writeAttempts, 0);
   });
 
   test('does not replace settings that another device already synced', async function (assert) {
@@ -1057,7 +1076,7 @@ module('Unit | Service | SettingsSync', function (hooks) {
 
     const local = { ...settings, theme: Theme.default };
     service.settingChanged('theme', local);
-    service.writeError = 'Unavailable';
+    service.writeError = new SettingsSyncRequestError(503, 'Unavailable');
     await service.syncNow();
 
     assert.strictEqual(service.state, 'enabled');
