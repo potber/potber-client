@@ -289,10 +289,10 @@ export default class SettingsSyncService extends Service {
     recordLocalFieldChange(this.requireUserId(), key);
     const values = this.currentValues;
     this.pendingValues = values;
-    if (this.state === 'enabled' && this.key) this.scheduleUpload(values);
+    this.scheduleUpload(values);
   }
 
-  scheduleUpload(values: Record<string, unknown>) {
+  private scheduleUpload(values: Record<string, unknown>) {
     if (this.state !== 'enabled' || !this.key) return;
     this.pendingValues = { ...values };
     if (this.uploadTimer) window.clearTimeout(this.uploadTimer);
