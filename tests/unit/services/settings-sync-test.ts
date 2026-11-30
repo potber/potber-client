@@ -46,7 +46,7 @@ class SettingsSyncStub extends SettingsSyncService {
   remoteValue: RemoteUserConfiguration | null = null;
   persistedKey?: CryptoKey;
   conflictsRemaining = 0;
-  writeError?: Error;
+  writeError?: Error | string;
   writeAttempts = 0;
   writes: Array<{
     version: number;
@@ -144,7 +144,7 @@ module('Unit | Service | SettingsSync', function (hooks) {
 
     service.boardFavoritesChanged(['14']);
     service.savedPostsChanged([{ id: '1234', threadId: '5678' }]);
-    service.scheduleUpload({ 'settings.debug': true });
+    service.settingChanged('debug', { ...settings, debug: false });
     await service.syncNow();
 
     await assert.rejects(service.enable(settings), /requires authentication/);
@@ -1057,7 +1057,7 @@ module('Unit | Service | SettingsSync', function (hooks) {
 
     const local = { ...settings, theme: Theme.default };
     service.settingChanged('theme', local);
-    service.writeError = new SettingsSyncRequestError(503, 'Unavailable');
+    service.writeError = 'Unavailable';
     await service.syncNow();
 
     assert.strictEqual(service.state, 'enabled');

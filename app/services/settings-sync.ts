@@ -292,8 +292,7 @@ export default class SettingsSyncService extends Service {
     if (this.state === 'enabled' && this.key) this.scheduleUpload(values);
   }
 
-  scheduleUpload(values: Record<string, unknown>) {
-    if (this.state !== 'enabled' || !this.key) return;
+  private scheduleUpload(values: Record<string, unknown>) {
     this.pendingValues = { ...values };
     if (this.uploadTimer) window.clearTimeout(this.uploadTimer);
     this.uploadTimer = window.setTimeout(() => {
