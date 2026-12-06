@@ -135,7 +135,7 @@
     "edition": "octane"
   },
   "dependencies": {
-    "dompurify": "^3.4.17",
+    "dompurify": "^3.5.0",
     "katex": "^0.18.4",
     "valibot": "^1.5.0"
   },
